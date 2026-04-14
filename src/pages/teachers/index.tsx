@@ -1,6 +1,6 @@
 import { FilePenLine, Search, UserPlus, UserX, X } from "lucide-react";
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { useMemo } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { ConfirmPopover } from "@/components/confirm-popover/confirm-popover";
 import type { ColumnDef } from "@/components/data-table/data-table";
 import { DataTable } from "@/components/data-table/data-table";
@@ -16,19 +16,20 @@ import { Label } from "@/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/ui/select";
 import { TeacherSheet } from "./teacher-sheet";
 
+// Column yaratish funksiyasi
 function createColumns(
 	onEdit: (row: Teacher) => void,
 	onDelete: (row: Teacher) => void,
 	isDeleting: boolean,
+	page: number,
 ): ColumnDef<Teacher>[] {
 	return [
 		{
 			accessorKey: "id",
 			header: "#",
-			// ✅ id emas, row.index + 1 — tartib raqami, 01, 02, 03...
 			cell: ({ row }) => (
 				<span className="text-[12px] text-muted-foreground/50 tabular-nums">
-					{String(row.index + 1).padStart(2, "0")}
+					{String(page * 10 + row.index + 1).padStart(2, "0")}
 				</span>
 			),
 		},
@@ -54,14 +55,16 @@ function createColumns(
 		{
 			accessorKey: "phoneNumber",
 			header: "Telefon",
-			cell: ({ row }) => <span className="text-muted-foreground text-[12px]">{row.getValue("phoneNumber")}</span>,
+			cell: ({ row }) => (
+				<span className="text-muted-foreground text-[12px]">{row.getValue("phoneNumber") || "—"}</span>
+			),
 		},
 		{
 			accessorKey: "lavozim",
 			header: "Lavozim",
 			cell: ({ row }) => (
 				<span className="inline-flex items-center bg-blue-50 text-blue-700 text-[11px] font-medium px-2 py-0.5 rounded-full truncate">
-					{row.getValue("lavozim")}
+					{row.getValue("lavozim") || "—"}
 				</span>
 			),
 		},
@@ -69,7 +72,7 @@ function createColumns(
 			accessorKey: "departmentName",
 			header: "Kafedra",
 			cell: ({ row }) => (
-				<span className="text-muted-foreground text-[12px] truncate">{row.getValue("departmentName")}</span>
+				<span className="text-muted-foreground text-[12px] truncate">{row.getValue("departmentName") || "—"}</span>
 			),
 		},
 		{
@@ -101,7 +104,7 @@ function createColumns(
 							className="inline-flex items-center gap-1 bg-red-50 text-red-600 hover:bg-red-100 text-[11px] font-semibold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
 						>
 							<UserX className="size-3" />
-							{isDeleting ? "O'chirilmoqda..." : "O'chirish"}
+							{isDeleting ? "..." : "O'chirish"}
 						</button>
 					</ConfirmPopover>
 				</div>
@@ -113,81 +116,87 @@ function createColumns(
 export default function Teachers() {
 	const { open } = useTeacherSheetActions();
 	const navigate = useNavigate();
-	const { data: response } = useTeacher();
-	const { data: departmentData } = useDepartment();
-	const { data: positionData } = usePosition();
+	const [searchParams, setSearchParams] = useSearchParams();
+
+	// URL parametrlari
+	const page = Number(searchParams.get("page") ?? 0);
+	const searchName = searchParams.get("name") ?? "";
+	const selectedDepartment = searchParams.get("dept") ?? "all";
+	const selectedPosition = searchParams.get("pos") ?? "all";
+
+	// API chaqiruvi
+	const { data: response, isLoading, refetch } = useTeacher(page);
+	const { data: departmentResponse } = useDepartment();
+	const { data: positionResponse } = usePosition();
 	const { mutate: deleteTeacher, isPending: isDeletePending } = useDeleteTeacher();
 
-	const [searchName, setSearchName] = useState("");
-	const [selectedDepartment, setSelectedDepartment] = useState<string>("all");
-	const [selectedPosition, setSelectedPosition] = useState<string>("all");
-
+	// Ma'lumotlarni formatlash
 	const teachers: Teacher[] = response?.data?.body ?? [];
+	const totalPage = response?.data?.totalPage ?? 0;
+	const totalElements = response?.data?.totalElements ?? 0;
+
+	const setPage = (newPage: number) => {
+		setSearchParams((prev) => {
+			prev.set("page", String(newPage));
+			return prev;
+		});
+	};
+
+	const updateFilter = (key: string, value: string) => {
+		setSearchParams((prev) => {
+			if (value && value !== "all") prev.set(key, value);
+			else prev.delete(key);
+			prev.set("page", "0");
+			return prev;
+		});
+	};
 
 	const departments = useMemo(() => {
 		const depts = [{ value: "all", label: "Barcha kafedralar" }];
-		if (departmentData?.data && Array.isArray(departmentData.data)) {
-			departmentData.data.forEach((d: any) => {
-				depts.push({ value: String(d.id), label: d.name });
-			});
+		if (departmentResponse?.data && Array.isArray(departmentResponse.data)) {
+			departmentResponse.data.forEach((d: any) => depts.push({ value: String(d.id), label: d.name }));
 		}
 		return depts;
-	}, [departmentData]);
+	}, [departmentResponse]);
 
 	const positions = useMemo(() => {
 		const pos = [{ value: "all", label: "Barcha lavozimlar" }];
-		if (positionData?.data && Array.isArray(positionData.data)) {
-			positionData.data.forEach((p: any) => {
-				pos.push({ value: String(p.id), label: p.name });
-			});
+		if (positionResponse?.data && Array.isArray(positionResponse.data)) {
+			positionResponse.data.forEach((p: any) => pos.push({ value: String(p.id), label: p.name }));
 		}
 		return pos;
-	}, [positionData]);
+	}, [positionResponse]);
 
-	const filteredData = useMemo(() => {
-		if (!teachers.length) return [];
-		return teachers.filter((teacher) => {
-			const matchesName = teacher.fullName?.toLowerCase().includes(searchName.toLowerCase()) ?? false;
-			const matchesDepartment = selectedDepartment === "all" || String(teacher.departmentId) === selectedDepartment;
-			const matchesPosition = selectedPosition === "all" || String(teacher.lavozmId) === selectedPosition;
-			return matchesName && matchesDepartment && matchesPosition;
-		});
-	}, [teachers, searchName, selectedDepartment, selectedPosition]);
-
-	const clearFilters = () => {
-		setSearchName("");
-		setSelectedDepartment("all");
-		setSelectedPosition("all");
-	};
-
+	const clearFilters = () => setSearchParams(new URLSearchParams());
 	const hasActiveFilters = searchName !== "" || selectedDepartment !== "all" || selectedPosition !== "all";
 
 	const columns = useMemo(
 		() =>
 			createColumns(
 				(row) => open(row),
-				(row) => deleteTeacher(row.id),
+				(row) => deleteTeacher(row.id, { onSuccess: () => refetch() }),
 				isDeletePending,
+				page,
 			),
-		[open, deleteTeacher, isDeletePending],
+		[open, deleteTeacher, isDeletePending, page, refetch],
 	);
 
 	return (
 		<div className="flex flex-col gap-4">
+			{/* Header section */}
 			<div className="flex items-center justify-between">
 				<div className="flex items-center gap-1.5">
 					<span className="text-[13px] font-semibold text-foreground">O'qituvchilar soni:</span>
 					<span className="bg-blue-100 text-blue-700 text-[12px] font-bold px-2 py-0.5 rounded-full">
-						{filteredData.length}
+						{totalElements}
 					</span>
 					{hasActiveFilters && (
 						<button
 							type="button"
 							onClick={clearFilters}
-							className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors ml-2"
+							className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors ml-2 cursor-pointer"
 						>
-							<X className="size-3" />
-							Filtrlarni tozalash
+							<X className="size-3" /> Filtrlarni tozalash
 						</button>
 					)}
 				</div>
@@ -196,34 +205,32 @@ export default function Teachers() {
 					className="h-8 gap-1 text-[12px] bg-blue-600 hover:bg-blue-700 text-white"
 					onClick={() => open()}
 				>
-					<UserPlus className="size-3.5" />
-					O'qituvchi qo'shish
+					<UserPlus className="size-3.5" /> O'qituvchi qo'shish
 				</Button>
 			</div>
 
+			{/* Filter section */}
 			<div className="flex flex-wrap items-end gap-3 p-4 bg-muted/30 rounded-lg border">
 				<div className="flex-1 min-w-48">
 					<Label htmlFor="search-name" className="text-[11px] font-medium text-muted-foreground mb-1 block">
-						Ism bo'yicha qidirish
+						Qidirish
 					</Label>
 					<div className="relative">
 						<Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
 						<Input
 							id="search-name"
-							placeholder="Ism yoki familiya..."
+							placeholder="F.I.Sh. bo'yicha..."
 							value={searchName}
-							onChange={(e) => setSearchName(e.target.value)}
-							className="pl-9 h-9 text-[13px] truncate"
+							onChange={(e) => updateFilter("name", e.target.value)}
+							className="pl-9 h-9 text-[13px]"
 						/>
 					</div>
 				</div>
 
 				<div className="w-48">
-					<Label htmlFor="department-filter" className="text-xs font-medium text-muted-foreground mb-1 block">
-						Kafedra bo'yicha
-					</Label>
-					<Select value={selectedDepartment} onValueChange={setSelectedDepartment}>
-						<SelectTrigger id="department-filter" className="h-9 text-[13px] truncate">
+					<Label className="text-xs font-medium text-muted-foreground mb-1 block">Kafedra</Label>
+					<Select value={selectedDepartment} onValueChange={(v) => updateFilter("dept", v)}>
+						<SelectTrigger className="h-9 text-[13px]">
 							<SelectValue placeholder="Kafedra tanlang" />
 						</SelectTrigger>
 						<SelectContent>
@@ -237,11 +244,9 @@ export default function Teachers() {
 				</div>
 
 				<div className="w-48">
-					<Label htmlFor="position-filter" className="text-xs font-medium text-muted-foreground mb-1 block">
-						Lavozim bo'yicha
-					</Label>
-					<Select value={selectedPosition} onValueChange={setSelectedPosition}>
-						<SelectTrigger id="position-filter" className="h-9 text-[13px] truncate">
+					<Label className="text-xs font-medium text-muted-foreground mb-1 block">Lavozim</Label>
+					<Select value={selectedPosition} onValueChange={(v) => updateFilter("pos", v)}>
+						<SelectTrigger className="h-9 text-[13px]">
 							<SelectValue placeholder="Lavozim tanlang" />
 						</SelectTrigger>
 						<SelectContent>
@@ -255,10 +260,14 @@ export default function Teachers() {
 				</div>
 			</div>
 
-			{/* ✅ isLoading olib tashlandi — DataTable uni qabul qilmaydi */}
+			{/* Table section */}
 			<DataTable
 				columns={columns}
-				data={filteredData}
+				data={teachers}
+				page={page}
+				totalPage={totalPage}
+				onPageChange={setPage}
+				isLoading={isLoading}
 				onRowClick={(row) => {
 					if (isDeletePending) return;
 					navigate(`/teacher/${row.id}`, { state: { teacher: row } });
